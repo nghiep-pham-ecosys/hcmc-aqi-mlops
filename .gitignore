@@ -25,6 +25,7 @@ mlruns/
 *.local
 
 # Secrets
+.env
 .secrets/
 secrets/*.json
 secrets/*.env
