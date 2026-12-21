@@ -1,12 +1,14 @@
 import os
-import pandas as pd
-import mlflow
-from fastapi import FastAPI, HTTPException
 from contextlib import asynccontextmanager
+
+import mlflow
+import numpy as np
+import pandas as pd
+from fastapi import FastAPI, HTTPException
 from prometheus_fastapi_instrumentator import Instrumentator
 
 # Import Pydantic schemas
-from.schemas import AQIInputFeature, AQIPrediction
+from .schemas import AQIInputFeature, AQIPrediction
 
 # Biến toàn cục để giữ mô hình trong bộ nhớ (cache)
 model_cache = {}
@@ -32,7 +34,7 @@ async def lifespan(app: FastAPI):
             model = mlflow.pyfunc.load_model(model_uri)
             model_cache["model"] = model
             print(f"Successfully loaded model version: {model.metadata.version}")
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - start without a model; /health reports it
             print(f"CRITICAL: Failed to load model on startup. Error: {e}")
     
     yield # API sẵn sàng phục vụ request
@@ -79,12 +81,13 @@ async def predict(data: AQIInputFeature):
         prediction = model.predict(input_df)
         
         # Đảm bảo kết quả trả về là một float
-        predicted_value = float(prediction)
+        # predict() returns a 1-element array; NumPy 2 refuses float() on a 1-D array
+        predicted_value = float(np.ravel(prediction)[0])
 
         return AQIPrediction(
             pm25_prediction=predicted_value,
             model_version_used=str(model.metadata.version)
         )
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - any model error becomes an HTTP 500
         print(f"Prediction error: {e}")
         raise HTTPException(status_code=500, detail=f"Error during prediction: {e}")

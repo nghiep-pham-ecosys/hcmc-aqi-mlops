@@ -1,5 +1,6 @@
 from pydantic import BaseModel, Field
 
+
 # Các đặc trưng (features) này PHẢI khớp với
 # các đặc trưng được tạo ra trong `src/pipeline/preprocess.py`
 class AQIInputFeature(BaseModel):
