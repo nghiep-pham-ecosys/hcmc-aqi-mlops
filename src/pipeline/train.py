@@ -1,10 +1,9 @@
 import mlflow
 import pandas as pd
-from xgboost import XGBRegressor
-from sklearn.model_selection import train_test_split
-from sklearn.metrics import mean_squared_error, mean_absolute_error, r2_score
 import yaml
-import os
+from sklearn.metrics import mean_absolute_error, mean_squared_error, r2_score
+from sklearn.model_selection import train_test_split
+from xgboost import XGBRegressor
 
 PROCESSED_DATA_PATH = "data/processed/processed_aqi.csv"
 PARAMS_PATH = "params.yaml"

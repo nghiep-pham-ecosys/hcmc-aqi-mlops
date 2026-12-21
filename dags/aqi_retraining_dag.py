@@ -1,14 +1,16 @@
 from __future__ import annotations
-import sys
+
 import os
+import sys
 from datetime import datetime, timedelta
+
 from airflow.decorators import dag, task
 from airflow.operators.bash import BashOperator
 
 # Thêm `src` vào Python path để Airflow có thể import
 sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
-from src.pipeline.train import run_training
 from src.pipeline.evaluate import compare_and_promote_model
+from src.pipeline.train import run_training
 
 # Cấu hình các đường dẫn và biến
 PROJECT_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))

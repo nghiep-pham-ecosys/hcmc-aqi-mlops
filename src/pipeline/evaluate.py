@@ -1,5 +1,6 @@
-import mlflow
+from mlflow.exceptions import MlflowException
 from mlflow.tracking import MlflowClient
+
 
 def compare_and_promote_model(
     mlflow_tracking_uri: str,
@@ -18,7 +19,7 @@ def compare_and_promote_model(
     try:
         new_run = client.get_run(new_run_id)
         new_metric = new_run.data.metrics[comparison_metric]
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - fail soft: no promotion
         print(f"Lỗi khi lấy metric cho run mới {new_run_id}: {e}")
         return False
 
@@ -26,14 +27,14 @@ def compare_and_promote_model(
     try:
         prod_versions = client.get_latest_versions(model_name, stages=["Production"])
         if not prod_versions:
-            print(f"Không có mô hình 'Production' nào. Tự động promote mô hình đầu tiên.")
+            print("Không có mô hình 'Production' nào. Tự động promote mô hình đầu tiên.")
             current_metric = float('inf') if lower_is_better else float('-inf')
         else:
             prod_run_id = prod_versions.run_id
             prod_run = client.get_run(prod_run_id)
             current_metric = prod_run.data.metrics[comparison_metric]
             
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - fail soft: treat as no Production model
         print(f"Lỗi khi lấy mô hình 'Production' hiện tại (tên: {model_name}): {e}")
         # Nếu model_name chưa tồn tại, cũng promote
         current_metric = float('inf') if lower_is_better else float('-inf')
@@ -51,7 +52,7 @@ def compare_and_promote_model(
         # Đảm bảo model_name tồn tại (create=True)
         try:
             client.get_registered_model(model_name)
-        except:
+        except MlflowException:
             client.create_registered_model(model_name)
             
         model_version = client.create_model_version(

@@ -1,11 +1,12 @@
+import os
+import sys
+from unittest.mock import MagicMock, patch
+
+import numpy as np
 import pytest
 from fastapi.testclient import TestClient
-from unittest.mock import patch, MagicMock
-import pandas as pd
-import numpy as np
 
 # Thêm `src` vào path để pytest có thể import `app`
-import sys, os
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
 
 from src.api.main import app, model_cache
