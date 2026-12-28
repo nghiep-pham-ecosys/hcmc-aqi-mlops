@@ -20,7 +20,7 @@ def make_raw(hours: int = 400, stations: int = 2, start: str = "2021-02-01 00:00
     for station in range(1, stations + 1):
         daily = np.sin(2 * np.pi * timestamps.hour / 24)
         frames.append(pd.DataFrame({
-            "date": timestamps.strftime("%Y-%m-%d %H:%M:%S"),
+            "date": timestamps.strftime("%d-%m-%Y %H:%M"),
             "Station_No": station,
             "PM2.5": 20 * station + 8 * daily + rng.normal(0, 1, hours),
             "CO": 500 + rng.normal(0, 20, hours),

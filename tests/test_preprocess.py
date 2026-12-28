@@ -12,7 +12,7 @@ from .conftest import make_raw
 def ramp(hours, stations=2):
     """PM2.5 = 1000 * trạm + số giờ từ mốc đầu: mỗi giá trị cho biết trạm và giờ của nó."""
     raw = make_raw(hours=hours, stations=stations)
-    elapsed = (pd.to_datetime(raw["date"]) - pd.Timestamp("2021-02-01")) / pd.Timedelta(hours=1)
+    elapsed = (parse_timestamps(raw["date"]) - pd.Timestamp("2021-02-01")) / pd.Timedelta(hours=1)
     raw["PM2.5"] = 1000.0 * raw["Station_No"] + elapsed
     return raw
 
@@ -45,7 +45,7 @@ def test_stations_are_not_mixed():
 
 def test_no_lag_or_target_crosses_a_gap():
     raw = ramp(hours=24)
-    hour = pd.to_datetime(raw["date"]).dt.hour
+    hour = parse_timestamps(raw["date"]).dt.hour
     raw = raw[~((raw["Station_No"] == 1) & (hour == 10))] # chỉ trạm 1 thiếu giờ thứ 10
 
     out = create_features(raw)
@@ -70,7 +70,7 @@ def test_row_order_does_not_matter():
         create_features(raw), create_features(raw.sample(frac=1, random_state=0)))
 
 
-@pytest.mark.parametrize("text", ["2021-02-03 21:00:00", "03/02/2021 21:00", "03/02/2021 21:00:00"])
+@pytest.mark.parametrize("text", ["03-02-2021 21:00", "2021-02-03 21:00:00", "03/02/2021 21:00", "03/02/2021 21:00:00"])
 def test_third_of_february_is_not_second_of_march(text):
     assert parse_timestamps(pd.Series([text]))[0] == pd.Timestamp(2021, 2, 3, 21)
 

@@ -22,11 +22,11 @@ FEATURES = [
 TARGET = 'target_pm25_next_1h'
 
 # Never guess the date format: with dayfirst=True pandas reads the ISO date 2021-02-03 as 2 March.
-DATE_FORMATS = ["ISO8601", "%d/%m/%Y %H:%M", "%d/%m/%Y %H:%M:%S"]
+DATE_FORMATS = ["%d-%m-%Y %H:%M", "ISO8601", "%d/%m/%Y %H:%M", "%d/%m/%Y %H:%M:%S"]
 
 
 def parse_timestamps(values: pd.Series) -> pd.Series:
-    """Đọc cột ngày giờ theo đúng một định dạng cho cả cột (ISO hoặc ngày/tháng/năm)."""
+    """Đọc cột ngày giờ theo đúng một định dạng cho cả cột (ngày-tháng-năm như file thô, hoặc ISO)."""
     for date_format in DATE_FORMATS:
         try:
             return pd.to_datetime(values, format=date_format)
