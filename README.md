@@ -18,8 +18,9 @@ of the hours; training and early stopping never saw it. RMSE and MAE are in the 
 | Persistence, PM2.5 at t (one hour newer than the model sees) | 8.78 | 3.63 | 0.510 |
 
 **Does the model beat the baseline? Only partly.** Against the last PM2.5 value it may see, its RMSE is 12.5% lower,
-but its MAE is 1.6% higher: it makes fewer large errors and is no better on a typical hour. It loses on every metric to
-simply repeating the current PM2.5 value. If you have the current reading, that is the better forecast. Nothing was
+but most of that gain comes from 6 of the 5,285 test rows, around two one-hour spikes; without those rows it is 4.7%.
+Its MAE is 1.6% higher, so it is no better on a typical hour. It loses on every metric to simply repeating the current
+PM2.5 value. If you have the current reading, that is the better forecast. Nothing was
 tuned after the test numbers were seen.
 
 | | |
@@ -35,10 +36,16 @@ tuned after the test numbers were seen.
 
 Limits of this result:
 
+- The RMSE gain depends on two spikes at station 6: 230 on 2022-05-02 10:00 and 266 on 2022-06-02 20:00, while the
+  three hours before and after each read between 7 and 24. Six test rows have a spike as their target, their current
+  value or their t-1 value. Without them the RMSE is 8.23 for the model, 8.63 for persistence at t-1 and 6.01 for
+  persistence at t, so the gain over t-1 is 4.7% instead of 12.5%, and the MAE is 3.1% higher (5.38 against 5.22). The
+  table above keeps all rows.
 - It is one split and one season. The test period runs from March to June, and training holds less than one full year.
-- The test rows come from stations 3, 4 and 6 only. Stations 1, 2 and 5 have no complete row in that period.
-- The sensor values are used as they are. At station 4, 82% of the humidity values are below 20%, which is not
-  plausible for this city, and 207 PM2.5 values in the file are exactly 0.
+- Validation and test rows come from stations 3, 4 and 6 only. Stations 1, 2 and 5 have complete rows in the training
+  period only (4,762 of the 22,058 training rows), so nothing here says how well the model works for them.
+- The sensor values are used as they are. At station 4, 82% of the humidity values in the file, and all of them in its
+  1,868 test rows, are below 20%, which is not plausible for this city; 207 PM2.5 values in the file are exactly 0.
 - The file does not state units. The model expects the scale of the file: its median CO is about 790, while the example
   request in `src/api/schemas.py` uses 0.5.
 
@@ -116,8 +123,7 @@ licence [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The data is n
 You need Docker with Compose, about 4 GB of RAM for Docker, and Python 3.11 for the tests.
 
 1. **Data.** Download the raw file by hand, as described above, and run `python src/pipeline/preprocess.py`. The DVC
-   remote is a private Google Drive folder, so the `dvc pull` task of the DAG fails unless you point DVC at your own
-   remote.
+   remote is a private Google Drive folder.
 2. **Settings.** `docker-compose.yaml` reads a `.env` file in the project folder. The file is not in the repository
    (`.gitignore` excludes it). Create it with these variables and change the password:
 
@@ -136,10 +142,16 @@ You need Docker with Compose, about 4 GB of RAM for Docker, and Python 3.11 for 
 
    `config/airflow.cfg` holds only a placeholder for the webserver secret key; the variable above overrides it.
 
-3. **MLflow.** No MLflow server is defined in the compose files. Start one on the host, for example
-   `mlflow server --host 0.0.0.0 --port 5000`.
-4. **Airflow.** `docker compose up -d --build`, then open `http://localhost:8080` and trigger
-   `hcmc_aqi_retraining_pipeline`.
+3. **MLflow.** No MLflow server is defined in the compose files. Start one on the host and name the hosts that may call it:
+
+   ```bash
+   MLFLOW_SERVER_ALLOWED_HOSTS="host.docker.internal:5000,localhost:5000" mlflow server --host 0.0.0.0 --port 5000
+   ```
+
+   Without the variable, MLflow 3.19 answers the containers with 403 "Invalid Host header". The list replaces the
+   default one and is matched with the port, so `localhost` alone is not enough.
+4. **Airflow.** `docker compose up -d --build`, then open `http://localhost:8080`. The DAG
+   `hcmc_aqi_retraining_pipeline` does not load in this stack yet (see [Known gaps](#known-gaps)).
 5. **API.** `docker build -t hcmc-aqi-api . && docker run -p 8000:80 -e MODULE_NAME=src.api.main -e MLFLOW_TRACKING_URI=http://host.docker.internal:5000 hcmc-aqi-api`,
    then open `http://localhost:8000/docs`. `/predict` returns 503 until a model is in the `Production` stage.
 6. **Monitoring.** `docker compose -f monitoring/docker-compose.monitoring.yaml up -d`, then open Grafana at
@@ -151,9 +163,14 @@ Tests: `pip install -r requirements.txt && pytest tests/`.
 
 - `docker-compose.yaml` follows the Airflow 3.1 template, while `Dockerfile.airflow` builds Airflow 2.8.1. Check
   that the two match before you rely on the stack.
-- `dvc.lock` still records the processed file of the old preprocessing code. The DAG runs `dvc pull` and then trains,
-  without a preprocessing step, so it fails on the old column names until someone runs `dvc repro` and `dvc push` with
-  access to the remote.
+- The DAG cannot run in the Airflow containers. `docker-compose.yaml` mounts only `dags/`, `logs/`, `config/` and
+  `plugins/`, and `Dockerfile.airflow` copies only `requirements.txt`, so `src/`, `params.yaml` and the DVC files are
+  missing and the DAG already fails on `from src.pipeline...`.
+- With those files in place the DAG would still fail: it runs `dvc pull` and then trains without a preprocessing step,
+  while `dvc.lock` records the processed file of the old code, with the old column names. That needs `dvc repro` and
+  `dvc push` with access to the remote.
+- Promotion decides on the test RMSE. Repeated retraining would therefore select models on the test period, and its
+  numbers would become too good; a separate period for that decision is missing.
 - Promotion compares the RMSE that each run measured on its own test period. When new data moves the test period, the
   two numbers no longer describe the same hours.
 - `requirements.txt` sets minimum versions only, so a later install can give slightly different numbers.
