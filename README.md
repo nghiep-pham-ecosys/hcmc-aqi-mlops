@@ -9,7 +9,7 @@ This README describes what the code in this repository does.
 ## Results
 
 One run on 2026-12-28, on the public HelthyAir dataset ([data credit](#data-credit)). The test period is the last 20%
-of the hours; training and early stopping never saw it. RMSE and MAE are in the unit of the PM2.5 column.
+of the hours; training and early stopping never saw it. RMSE and MAE are in µg/m³.
 
 | On the same 5,285 test rows | RMSE | MAE | R² |
 |---|---|---|---|
@@ -46,7 +46,7 @@ Limits of this result:
   period only (4,762 of the 22,058 training rows), so nothing here says how well the model works for them.
 - The sensor values are used as they are. At station 4, 82% of the humidity values in the file, and all of them in its
   1,868 test rows, are below 20%, which is not plausible for this city; 207 PM2.5 values in the file are exactly 0.
-- The file does not state units. The model expects the scale of the file: its median CO is about 790, while the example
+- The file has no units; the dataset page gives µg/m³ for the pollutants. The median CO is about 790, while the example
   request in `src/api/schemas.py` uses 0.5.
 
 ## What is in the repository
@@ -115,7 +115,8 @@ equal RMSE is not better; delete `mlflow.db` and `mlruns/` to start again.
 
 ## Data credit
 
-The HelthyAir Dataset, Mendeley Data, version 1, DOI [10.17632/pk6tzrjks8.1](https://doi.org/10.17632/pk6tzrjks8.1),
+Rajnish Rakholia, Quan Le, Bang Ho, Khue Vu and Ricardo Simon (2022): The HelthyAir Dataset: Outdoor Air Quality in
+Ho Chi Minh City, Vietnam. Mendeley Data, version 1, DOI [10.17632/pk6tzrjks8.1](https://doi.org/10.17632/pk6tzrjks8.1),
 licence [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The data is not part of this repository.
 
 ## Run the full stack
