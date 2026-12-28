@@ -1,9 +1,13 @@
+import functools
 import shutil
 import warnings
 
+import mlflow
+import numpy as np
 import pytest
 from mlflow.exceptions import MlflowException
 from mlflow.tracking import MlflowClient
+from xgboost import XGBRegressor
 
 from src.pipeline.evaluate import compare_and_promote_model
 
@@ -18,8 +22,13 @@ class Store:
         self.client = MlflowClient(tracking_uri=self.uri)
         self.experiment_id = self.client.create_experiment("exp", artifact_location=(folder / "artifacts").as_uri())
 
-    def run(self, **metrics):
-        run_id = self.client.create_run(self.experiment_id).info.run_id
+    def run(self, log_model=True, **metrics):
+        """Một run có metrics và một model thật: MLflow 3 chỉ đăng ký được model đã log."""
+        mlflow.set_tracking_uri(self.uri)
+        with mlflow.start_run(experiment_id=self.experiment_id) as run:
+            if log_model:
+                mlflow.xgboost.log_model(tiny_model(), name="model", pip_requirements=["xgboost"])
+        run_id = run.info.run_id
         for name, value in metrics.items():
             self.client.log_metric(run_id, name, value)
         return run_id
@@ -36,6 +45,11 @@ class Store:
     def versions(self):
         """{run_id: stage} của mọi version đã đăng ký."""
         return {v.run_id: v.current_stage for v in self.client.search_model_versions(f"name='{MODEL}'")}
+
+
+@functools.cache
+def tiny_model():
+    return XGBRegressor(n_estimators=1, max_depth=1).fit(np.array([[0.0], [1.0]]), np.array([0.0, 1.0]))
 
 
 @pytest.fixture(scope="module")
@@ -158,3 +172,26 @@ def test_unreachable_server_is_an_error(monkeypatch):
     monkeypatch.setenv("MLFLOW_HTTP_REQUEST_MAX_RETRIES", "0")
     with pytest.raises(MlflowException):
         compare_and_promote_model("http://127.0.0.1:9", MODEL, "0" * 32)
+
+
+def test_promoted_version_can_be_loaded(store):
+    """Version trên Production phải trỏ tới một model thật, không phải một đường dẫn rỗng."""
+    store.promote(store.run(rmse=10.0))
+    mlflow.set_tracking_uri(store.uri)
+    model = mlflow.pyfunc.load_model(f"models:/{MODEL}/Production")
+    assert model.predict(np.array([[0.0]])).shape == (1,)
+
+
+def test_promotion_uses_the_given_uri_and_not_the_global_one(store, tmp_path):
+    new = store.run(rmse=10.0)
+    mlflow.set_tracking_uri(f"sqlite:///{tmp_path}/other.db")
+    assert store.promote(new) is True
+    assert store.versions() == {new: "Production"}
+
+
+def test_run_without_a_logged_model_is_an_error(store):
+    old = store.run(rmse=10.0)
+    store.set_production(old)
+    with pytest.raises(MlflowException, match="logged_model"):
+        store.promote(store.run(log_model=False, rmse=1.0))
+    assert store.versions() == {old: "Production"}

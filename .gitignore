@@ -16,6 +16,11 @@ dist/
 
 # MLflow
 mlruns/
+mlflow.db*
+mlartifacts/
+
+# Kết quả của src/pipeline/run_local.py
+/metrics.json
 .mlflow/
 
 # IDE / OS

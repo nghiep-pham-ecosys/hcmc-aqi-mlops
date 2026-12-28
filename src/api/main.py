@@ -5,6 +5,7 @@ import mlflow
 import numpy as np
 import pandas as pd
 from fastapi import FastAPI, HTTPException
+from mlflow.tracking import MlflowClient
 from prometheus_fastapi_instrumentator import Instrumentator
 
 # Import Pydantic schemas
@@ -26,14 +27,19 @@ async def lifespan(app: FastAPI):
         mlflow.set_tracking_uri(mlflow_tracking_uri)
         model_name = "hcmc-aqi-predictor"
         model_stage = "Production"
-        model_uri = f"models:/{model_name}/{model_stage}"
         
-        print(f"Loading model '{model_name}' (Stage: {model_stage}) from {model_uri}")
+        print(f"Loading model '{model_name}' (Stage: {model_stage})")
         try:
+            # Model đã tải không biết số version của nó, nên phải hỏi Registry trước
+            versions = MlflowClient().get_latest_versions(model_name, stages=[model_stage])
+            if not versions:
+                raise RuntimeError(f"No version of '{model_name}' is in stage {model_stage}")
+            version = str(versions[0].version)
             # Tải mô hình "Production" mới nhất từ MLflow Registry [23, 21]
-            model = mlflow.pyfunc.load_model(model_uri)
+            model = mlflow.pyfunc.load_model(f"models:/{model_name}/{version}")
             model_cache["model"] = model
-            print(f"Successfully loaded model version: {model.metadata.version}")
+            model_cache["version"] = version
+            print(f"Successfully loaded model version: {version}")
         except Exception as e:  # noqa: BLE001 - start without a model; /health reports it
             print(f"CRITICAL: Failed to load model on startup. Error: {e}")
     
@@ -60,7 +66,7 @@ def health_check():
     return {
         "status": "ok", 
         "model_loaded": model_ready,
-        "model_version": model_cache["model"].metadata.version if model_ready else None
+        "model_version": model_cache["version"] if model_ready else None
     }
 
 @app.post("/predict", response_model=AQIPrediction)
@@ -86,7 +92,7 @@ async def predict(data: AQIInputFeature):
 
         return AQIPrediction(
             pm25_prediction=predicted_value,
-            model_version_used=str(model.metadata.version)
+            model_version_used=model_cache["version"]
         )
     except Exception as e:  # noqa: BLE001 - any model error becomes an HTTP 500
         print(f"Prediction error: {e}")
