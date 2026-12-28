@@ -8,8 +8,39 @@ This README describes what the code in this repository does.
 
 ## Results
 
-**The run on the real data is pending.** No result is recorded here yet. The pipeline has only been run on synthetic
-test data, and those numbers say nothing about air quality, so they are not shown.
+One run on 2026-12-28, on the public HelthyAir dataset ([data credit](#data-credit)). The test period is the last 20%
+of the hours; training and early stopping never saw it. RMSE and MAE are in the unit of the PM2.5 column.
+
+| On the same 5,285 test rows | RMSE | MAE | R² |
+|---|---|---|---|
+| XGBoost model (newest PM2.5 it sees: t-1) | 9.43 | 5.47 | 0.435 |
+| Persistence, PM2.5 at t-1 | 10.77 | 5.39 | 0.261 |
+| Persistence, PM2.5 at t (one hour newer than the model sees) | 8.78 | 3.63 | 0.510 |
+
+**Does the model beat the baseline? Only partly.** Against the last PM2.5 value it may see, its RMSE is 12.5% lower,
+but its MAE is 1.6% higher: it makes fewer large errors and is no better on a typical hour. It loses on every metric to
+simply repeating the current PM2.5 value. If you have the current reading, that is the better forecast. Nothing was
+tuned after the test numbers were seen.
+
+| | |
+|---|---|
+| Raw data | 52,548 rows, 6 stations, 2021-02-23 21:00 to 2022-06-21 17:00 |
+| Rows after cleaning | 31,520 (60%); the others have an empty input or a gap between t-3 and t+1 |
+| Train | 22,058 rows, 2021-02-24 00:00 to 2022-01-10 01:00 |
+| Validation | 4,171 rows, 2022-01-10 03:00 to 2022-03-17 07:00 |
+| Test | 5,285 rows, 2022-03-17 09:00 to 2022-06-21 16:00 |
+| Code | commit `cb34465` (branch `feat/5-training-run`, before the squash merge) |
+| Seed and parameters | seed 42 and the values in `params.yaml`; early stopping kept 49 trees |
+| Versions | Python 3.11.18, mlflow 3.19.0, xgboost 3.2.0, scikit-learn 1.9.1, pandas 3.1.2, numpy 2.4.6 |
+
+Limits of this result:
+
+- It is one split and one season. The test period runs from March to June, and training holds less than one full year.
+- The test rows come from stations 3, 4 and 6 only. Stations 1, 2 and 5 have no complete row in that period.
+- The sensor values are used as they are. At station 4, 82% of the humidity values are below 20%, which is not
+  plausible for this city, and 207 PM2.5 values in the file are exactly 0.
+- The file does not state units. The model expects the scale of the file: its median CO is about 790, while the example
+  request in `src/api/schemas.py` uses 0.5.
 
 ## What is in the repository
 
@@ -57,7 +88,7 @@ You need Python 3.11, and no Docker, Airflow, DVC or cloud account.
    .venv/bin/pip install pandas "scikit-learn>=1.4" xgboost pyyaml "mlflow>=3.0"
    ```
 
-2. **Get the data by hand.** Open <https://doi.org/10.17632/pk6tzrjks8.1> in a browser, download
+2. **Get the data by hand.** Scripted downloads get a 403, so this is a manual step. Open <https://doi.org/10.17632/pk6tzrjks8.1> in a browser, download
    `Air Quality Ho Chi Minh City.csv` and save it as `data/raw/hcmc_aqi.csv`. Git ignores that folder. The file that
    `dvc.lock` records has 4,763,898 bytes; `md5sum data/raw/hcmc_aqi.csv` must print
    `a318c7052ddd607da0db2aadced773d1`.
