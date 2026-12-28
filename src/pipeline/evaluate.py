@@ -1,5 +1,18 @@
+import math
+
 from mlflow.exceptions import MlflowException
 from mlflow.tracking import MlflowClient
+
+
+def _get_metric(client: MlflowClient, run_id: str, metric: str) -> float:
+    """Đọc metric của một run. Báo lỗi nếu metric bị thiếu, NaN hoặc vô cực."""
+    metrics = client.get_run(run_id).data.metrics
+    if metric not in metrics:
+        raise ValueError(f"Run {run_id} không có metric '{metric}' (chỉ có: {sorted(metrics)})")
+    value = metrics[metric]
+    if not math.isfinite(value):
+        raise ValueError(f"Metric '{metric}' của run {run_id} không hợp lệ: {value}")
+    return value
 
 
 def compare_and_promote_model(
@@ -11,32 +24,30 @@ def compare_and_promote_model(
 ) -> bool:
     """
     So sánh mô hình mới (từ new_run_id) với mô hình "Production" hiện tại.
-    Promote (thăng hạng) mô hình mới nếu nó tốt hơn.
+    Promote (thăng hạng) mô hình mới nếu nó tốt hơn, hoặc nếu chưa có mô hình "Production".
+
+    Mọi lỗi khác (server không phản hồi, metric thiếu hoặc NaN) được raise để task Airflow
+    báo failed; khi đó không có gì được promote.
     """
     client = MlflowClient(tracking_uri=mlflow_tracking_uri)
 
     # 1. Lấy metric của mô hình mới
-    try:
-        new_run = client.get_run(new_run_id)
-        new_metric = new_run.data.metrics[comparison_metric]
-    except Exception as e:  # noqa: BLE001 - fail soft: no promotion
-        print(f"Lỗi khi lấy metric cho run mới {new_run_id}: {e}")
-        return False
+    new_metric = _get_metric(client, new_run_id, comparison_metric)
 
     # 2. Lấy metric của mô hình "Production" hiện tại
+    # Chỉ bắt lỗi "model chưa tồn tại" của đúng lệnh này; các lỗi khác phải được nhìn thấy
     try:
         prod_versions = client.get_latest_versions(model_name, stages=["Production"])
-        if not prod_versions:
-            print("Không có mô hình 'Production' nào. Tự động promote mô hình đầu tiên.")
-            current_metric = float('inf') if lower_is_better else float('-inf')
-        else:
-            prod_run_id = prod_versions.run_id
-            prod_run = client.get_run(prod_run_id)
-            current_metric = prod_run.data.metrics[comparison_metric]
-            
-    except Exception as e:  # noqa: BLE001 - fail soft: treat as no Production model
-        print(f"Lỗi khi lấy mô hình 'Production' hiện tại (tên: {model_name}): {e}")
-        # Nếu model_name chưa tồn tại, cũng promote
+    except MlflowException as e:
+        if e.error_code != "RESOURCE_DOES_NOT_EXIST":
+            raise
+        client.create_registered_model(model_name)
+        prod_versions = []
+
+    if prod_versions:
+        current_metric = _get_metric(client, prod_versions[0].run_id, comparison_metric)
+    else:
+        print("Không có mô hình 'Production' nào. Tự động promote mô hình đầu tiên.")
         current_metric = float('inf') if lower_is_better else float('-inf')
 
     print(f"So sánh mô hình: Mới ({comparison_metric}={new_metric:.4f}) vs. Production ({comparison_metric}={current_metric:.4f})")
@@ -49,12 +60,6 @@ def compare_and_promote_model(
         
         # 1. Đăng ký (register) mô hình mới từ run
         model_uri = f"runs:/{new_run_id}/model"
-        # Đảm bảo model_name tồn tại (create=True)
-        try:
-            client.get_registered_model(model_name)
-        except MlflowException:
-            client.create_registered_model(model_name)
-            
         model_version = client.create_model_version(
             name=model_name,
             source=model_uri,
