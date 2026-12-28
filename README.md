@@ -12,12 +12,12 @@ This README describes what the code in this repository does. No training results
 |---|---|---|
 | Data pipeline | `dvc.yaml`, `src/pipeline/preprocess.py` | Builds lag and rolling features from `data/raw/hcmc_aqi.csv` into `data/processed/processed_aqi.csv`. |
 | Training | `src/pipeline/train.py`, `params.yaml` | Trains an XGBoost regressor (150 trees, depth 8, learning rate 0.05, early stopping) on 10 features to predict next-hour PM2.5. Time-ordered 80/20 split. Logs RMSE, MAE and R² to MLflow. |
-| Promotion | `src/pipeline/evaluate.py` | Compares the new run's RMSE with the model in the MLflow `Production` stage and promotes the new one if it is lower. |
+| Promotion | `src/pipeline/evaluate.py` | Compares the new run's RMSE with the model in the MLflow `Production` stage and promotes the new one if it is lower, or if there is no `Production` model yet. Any other error (server down, missing or NaN metric) fails the task and promotes nothing. |
 | Orchestration | `dags/aqi_retraining_dag.py` | Daily Airflow DAG `hcmc_aqi_retraining_pipeline`: check for new data (simulated, always true), `dvc pull`, train, evaluate and promote the model `hcmc-aqi-predictor`. |
 | Serving | `src/api/`, `Dockerfile` | FastAPI app with `GET /health` and `POST /predict`. It loads `models:/hcmc-aqi-predictor/Production` from MLflow at start-up and exposes Prometheus metrics at `/metrics`. |
 | Monitoring | `monitoring/` | Prometheus (port 9090) scrapes the API at `host.docker.internal:8000/metrics`; Grafana (port 3000) has a FastAPI dashboard file and an admin/admin login. |
 | Airflow stack | `docker-compose.yaml`, `Dockerfile.airflow`, `config/airflow.cfg` | Airflow with the Celery executor, PostgreSQL and Redis; UI on port 8080, Flower on port 5555. |
-| Tests | `tests/test_api.py` | 3 API tests with a mocked model: health, a valid prediction, and a 422 on bad input. |
+| Tests | `tests/` | API tests with a mocked model (health, a valid prediction, a 422 on bad input) and promotion tests against a temporary SQLite MLflow store. |
 | CI/CD | `.github/workflows/` | On pull requests: Ruff and pytest. On pushes to `main`: build and push the API image to Docker Hub, then deploy it to Google Cloud Run (needs repository secrets). |
 
 The model features are `temperature`, `humidity`, `co_lag_1h`, `no2_lag_1h`, `o3_lag_1h`, `pm25_lag_1h`,
@@ -40,8 +40,11 @@ You need Docker with Compose, about 4 GB of RAM for Docker, and Python 3.11 for 
    _AIRFLOW_WWW_USER_PASSWORD=change-me
    _PIP_ADDITIONAL_REQUIREMENTS=
    MLFLOW_TRACKING_URI=http://host.docker.internal:5000
-   AIRFLOW__WEBSERVER__SECRET_KEY=        # python -c "import secrets; print(secrets.token_hex(16))"
+   AIRFLOW__WEBSERVER__SECRET_KEY=replace-with-a-generated-key
    ```
+
+   `AIRFLOW__WEBSERVER__SECRET_KEY` must have a value: an empty one overrides the setting in `config/airflow.cfg` with
+   an empty key. Generate your own with `python -c "import secrets; print(secrets.token_hex(32))"` and never commit it.
 
    `config/airflow.cfg` holds only a placeholder for the webserver secret key; the variable above overrides it.
 
