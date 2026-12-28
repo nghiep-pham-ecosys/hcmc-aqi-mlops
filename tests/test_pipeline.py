@@ -1,10 +1,13 @@
 """Chạy pipeline thật trên dữ liệu giả lập, với MLflow thật trên SQLite trong thư mục tạm."""
 import json
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
 
+import mlflow
+import numpy as np
 import pandas as pd
 import pytest
 import yaml
@@ -15,6 +18,7 @@ from xgboost import XGBRegressor
 
 from src.api.main import app
 from src.pipeline import train
+from src.pipeline.evaluate import compare_and_promote_model
 from src.pipeline.preprocess import create_features
 from src.pipeline.run_local import MODEL_NAME, main
 
@@ -42,12 +46,22 @@ def pipeline_run(tmp_path_factory):
         patch.setattr(train, "PARAMS_PATH", str(ROOT / "params.yaml"))
         patch.setattr(XGBRegressor, "fit", fit)
         main(["raw.csv", "--processed", "processed.csv", "--metrics", "out/metrics.json"])
+        patch.setattr(XGBRegressor, "fit", real_fit)
         yield {
             "uri": f"sqlite:///{folder}/mlflow.db",
             "processed": pd.read_csv(folder / "processed.csv", parse_dates=["timestamp"]),
             "result": json.loads((folder / "out/metrics.json").read_text()),
             "seen": seen,
         }
+
+
+def rows_from(rows, first_hour):
+    return rows[rows["timestamp"] >= pd.Timestamp(first_hour)]
+
+
+def request_bodies(rows):
+    """Các dòng dữ liệu đã xử lý -> JSON gửi tới /predict."""
+    return rows[train.FEATURES].to_dict("records")
 
 
 def test_runner_reports_metrics_params_and_versions(pipeline_run):
@@ -74,6 +88,29 @@ def test_early_stopping_never_sees_the_test_period(pipeline_run):
     assert int(params["test_rows"]) == (rows["timestamp"] >= test_start).sum()
 
 
+def test_published_metrics_are_the_logged_model_on_the_test_rows(pipeline_run):
+    """Tính lại bằng numpy từ model đã log: không phải trên train/validation, và MAE không phải RMSE."""
+    result = pipeline_run["result"]
+    test = rows_from(pipeline_run["processed"], result["params"]["test_first_hour"])
+    mlflow.set_tracking_uri(pipeline_run["uri"])
+    model = mlflow.xgboost.load_model(f"runs:/{result['run_id']}/model")
+    target = test["target_pm25_next_1h"].to_numpy()
+    error = target - model.predict(test[train.FEATURES])
+    expected = {
+        "rmse": np.sqrt(np.mean(error ** 2)),
+        "mae": np.mean(np.abs(error)),
+        "r2": 1 - np.sum(error ** 2) / np.sum((target - target.mean()) ** 2),
+    }
+    assert {name: result["metrics"][name] for name in expected} == pytest.approx(expected, rel=1e-5)
+
+
+def test_baseline_flags_agree_with_the_metrics(pipeline_run):
+    result = pipeline_run["result"]
+    for name in ["lag1", "current"]:
+        beats = result["metrics"]["rmse"] < result["metrics"][f"baseline_{name}_rmse"]
+        assert result[f"beats_baseline_{name}"] is beats
+
+
 def test_baselines_use_the_same_test_rows(pipeline_run):
     result, rows = pipeline_run["result"], pipeline_run["processed"]
     test = rows[rows["timestamp"] >= pd.Timestamp(result["params"]["test_first_hour"])]
@@ -91,6 +128,38 @@ def test_api_serves_the_promoted_model(pipeline_run, monkeypatch):
     assert response.status_code == 200, response.text
     assert response.json()["model_version_used"] == "1"
     assert 0 < response.json()["pm25_prediction"] < 100
+
+
+def test_api_returns_the_prediction_of_the_promoted_model(pipeline_run, monkeypatch):
+    monkeypatch.setenv("MLFLOW_TRACKING_URI", pipeline_run["uri"])
+    mlflow.set_tracking_uri(pipeline_run["uri"])
+    model = mlflow.xgboost.load_model(f"models:/{MODEL_NAME}/1")
+    rows = pipeline_run["processed"].iloc[[0, 1, -20]]
+    direct = [float(value) for value in model.predict(rows[train.FEATURES])]
+    assert len(set(direct)) == 3
+    with TestClient(app) as client:
+        served = [client.post("/predict", json=body).json() for body in request_bodies(rows)]
+    assert [answer["pm25_prediction"] for answer in served] == pytest.approx(direct)
+
+
+def test_api_serves_the_second_promoted_version(pipeline_run, tmp_path, monkeypatch):
+    shutil.copy(Path(pipeline_run["uri"].removeprefix("sqlite:///")), tmp_path / "mlflow.db")
+    uri = f"sqlite:///{tmp_path}/mlflow.db"
+    rows = pipeline_run["processed"].head(10)
+    mlflow.set_tracking_uri(uri)
+    mlflow.set_experiment(train.EXPERIMENT_NAME)
+    with mlflow.start_run() as run:
+        mlflow.log_metric("rmse", 0.0) # tốt hơn mọi model khác
+        constant = XGBRegressor(n_estimators=1).fit(rows[train.FEATURES], np.full(len(rows), 777.0))
+        mlflow.xgboost.log_model(constant, name="model", pip_requirements=["xgboost"])
+    assert compare_and_promote_model(uri, MODEL_NAME, run.info.run_id) is True
+
+    monkeypatch.setenv("MLFLOW_TRACKING_URI", uri)
+    with TestClient(app) as client:
+        assert client.get("/health").json()["model_version"] == "2"
+        answer = client.post("/predict", json=request_bodies(rows)[0]).json()
+    assert answer["model_version_used"] == "2"
+    assert answer["pm25_prediction"] == pytest.approx(777.0)
 
 
 def test_api_starts_without_a_production_model(tmp_path, monkeypatch):

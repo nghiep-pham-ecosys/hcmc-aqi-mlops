@@ -8,12 +8,16 @@ from src.pipeline.preprocess import create_features, parse_timestamps, run_prepr
 
 from .conftest import make_raw
 
+# Mỗi cột có một mốc riêng, nên một giá trị cũng cho biết nó thuộc cột nào
+OFFSETS = {"PM2.5": 0, "CO": 10_000, "NO2": 20_000, "O3": 30_000, "Temperature": 40_000, "Humidity": 50_000}
+
 
 def ramp(hours, stations=2):
-    """PM2.5 = 1000 * trạm + số giờ từ mốc đầu: mỗi giá trị cho biết trạm và giờ của nó."""
+    """Giá trị = mốc của cột + 1000 * trạm + số giờ từ mốc đầu: mỗi giá trị cho biết cột, trạm và giờ của nó."""
     raw = make_raw(hours=hours, stations=stations)
     elapsed = (parse_timestamps(raw["date"]) - pd.Timestamp("2021-02-01")) / pd.Timedelta(hours=1)
-    raw["PM2.5"] = 1000.0 * raw["Station_No"] + elapsed
+    for column, offset in OFFSETS.items():
+        raw[column] = offset + 1000.0 * raw["Station_No"] + elapsed
     return raw
 
 
@@ -24,6 +28,14 @@ def assert_clock_is_right(out):
     np.testing.assert_allclose(out["pm25_lag_1h"], now - 1)
     np.testing.assert_allclose(out["pm25_rolling_3h_mean"], now - 2)
     np.testing.assert_allclose(out["target_pm25_next_1h"], now + 1)
+    np.testing.assert_allclose(out["co_lag_1h"], OFFSETS["CO"] + now - 1)
+    np.testing.assert_allclose(out["no2_lag_1h"], OFFSETS["NO2"] + now - 1)
+    np.testing.assert_allclose(out["o3_lag_1h"], OFFSETS["O3"] + now - 1)
+    np.testing.assert_allclose(out["temperature"], OFFSETS["Temperature"] + now)
+    np.testing.assert_allclose(out["humidity"], OFFSETS["Humidity"] + now)
+    assert out["hour_of_day"].tolist() == [t.hour for t in out.index]
+    assert out["day_of_week"].tolist() == [t.weekday() for t in out.index]
+    assert out["month_of_year"].tolist() == [t.month for t in out.index]
 
 
 def test_output_has_every_api_feature():
@@ -62,6 +74,15 @@ def test_empty_cell_is_a_gap_too():
     out = create_features(raw)
     assert_clock_is_right(out)
     assert set(range(9, 14)).isdisjoint(out.index.hour)
+
+
+def test_two_rows_in_the_same_hour_become_their_mean():
+    raw = ramp(hours=10, stations=1)
+    extra = raw.iloc[[5]].assign(**{"date": "01-02-2021 05:30", "PM2.5": raw.loc[5, "PM2.5"] + 10})
+    out = create_features(pd.concat([raw, extra]))
+    # Giờ 5 có hai số đo, 1005 và 1015
+    assert out.loc["2021-02-01 05:00", "PM2.5"] == 1010
+    assert out.loc["2021-02-01 06:00", "pm25_lag_1h"] == 1010
 
 
 def test_row_order_does_not_matter():
