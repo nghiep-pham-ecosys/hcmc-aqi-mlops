@@ -9,3 +9,7 @@ train:
   max_depth: 8
   learning_rate: 0.05
   early_stopping_rounds: 10
+  seed: 42
+  # Chia theo thời gian: train, rồi validation (early stopping), rồi test
+  validation_size: 0.15
+  test_size: 0.2
