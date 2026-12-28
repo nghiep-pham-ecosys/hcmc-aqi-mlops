@@ -26,13 +26,12 @@ def test_client():
     # Tạo một model giả (mock)
     mock_model = MagicMock()
     mock_model.predict.return_value = np.array([123.45])
-    mock_model.metadata = MagicMock()
-    mock_model.metadata.version = "v1-mock"
     
     # Patch (ghi đè) hàm `mlflow.pyfunc.load_model`
     with patch("src.api.main.mlflow.pyfunc.load_model", return_value=mock_model):
         # Ghi đè cache của app
         model_cache["model"] = mock_model
+        model_cache["version"] = "v1-mock"
         
         # Khởi động client
         client = TestClient(app)

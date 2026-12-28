@@ -5,12 +5,12 @@ pydantic
 
 # == ML & Data ==
 pandas
-scikit-learn
+scikit-learn >= 1.4 # root_mean_squared_error
 xgboost
 pyyaml
 
 # == MLOps Tools ==
-mlflow >= 2.0
+mlflow >= 3.0 # log_model(name=...)
 dvc[gdrive] # [gdrive] để hỗ trợ Google Drive
 prometheus-fastapi-instrumentator # 
 evidently # 

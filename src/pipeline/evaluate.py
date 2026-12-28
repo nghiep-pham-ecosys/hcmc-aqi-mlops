@@ -1,5 +1,6 @@
 import math
 
+import mlflow
 from mlflow.exceptions import MlflowException
 from mlflow.tracking import MlflowClient
 
@@ -60,11 +61,11 @@ def compare_and_promote_model(
         
         # 1. Đăng ký (register) mô hình mới từ run
         model_uri = f"runs:/{new_run_id}/model"
-        model_version = client.create_model_version(
-            name=model_name,
-            source=model_uri,
-            run_id=new_run_id
-        )
+        # MLflow 3 lưu model ngoài artifact của run. register_model tìm đúng model đã log và báo lỗi nếu
+        # run không có model; create_model_version sẽ đăng ký một đường dẫn rỗng.
+        # register_model chỉ dùng tracking URI toàn cục
+        mlflow.set_tracking_uri(mlflow_tracking_uri)
+        model_version = mlflow.register_model(model_uri, model_name)
         
         # 2. Thêm mô tả
         client.update_model_version(
